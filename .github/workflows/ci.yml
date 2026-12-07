@@ -29,7 +29,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      # Valor falso, só para provar que ele nunca aparece no log.
+      # Valor falso. Como não é um segredo do GitHub, ele aparece nos cabeçalhos dos passos até a
+      # action o mascarar; depois disso o log mostra só `***`. O token nunca sair do script é
+      # conferido em test/notify-deploy.test.sh.
       TOKEN_FALSO: envp_FALSO_do_ci_nao_e_um_token_de_verdade
       PORTA: '38123'
     steps:
