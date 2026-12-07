@@ -67,7 +67,7 @@ subir_servidor() { # status
 # definidas pelo teste (por `env` na chamada) valem mais que as padrão.
 # Define CODIGO, SAIDA_PADRAO e SAIDA_ERRO.
 rodar() {
-  local url="${URL:-http://127.0.0.1:$PORTA/ingest/deploys}"
+  local url="${URL-http://127.0.0.1:$PORTA}"
   env -i PATH="$PATH" TMPDIR="$TMPD" \
     ENV_URL="$url" ENV_TOKEN="$TOKEN" ENV_ENVIRONMENT="producao" ENV_SERVICE="atlas-api" \
     ENV_BRANCH="main" ENV_COMMIT="0123456789abcdef0123456789abcdef01234567" ENV_FAIL_ON_ERROR="true" \
@@ -117,7 +117,7 @@ corpo="$(jqt -r .body <<<"$(head -n1 "$SAIDA")")"
 assert_eq "quebra de linha preservada" "$com_quebra" "$(jqt -r .branch <<<"$corpo")"
 
 echo "faltando_entrada_obrigatoria"
-for nome in ENV_URL ENV_TOKEN ENV_ENVIRONMENT ENV_SERVICE; do
+for nome in ENV_TOKEN ENV_ENVIRONMENT ENV_SERVICE; do
   subir_servidor 200
   rodar "$nome="
   assert_eq "$nome vazio: sai com 1" "1" "$CODIGO"
@@ -129,13 +129,73 @@ done
 
 echo "url_http_remota_recusada"
 subir_servidor 200
-URL="http://api.acme.example/ingest/deploys" rodar
+URL="http://api.acme.example" rodar
 assert_eq "http remoto: sai com 1" "1" "$CODIGO"
 assert_contains "http remoto: pede https" "$SAIDA_ERRO" "https://"
 assert_eq "http remoto: nada enviado" "0" "$(requisicoes)"
 assert_not_contains "http remoto: sem token no log" "$SAIDA_ERRO$SAIDA_PADRAO" "$TOKEN"
-URL="http://localhost:$PORTA/ingest/deploys" rodar
+URL="http://localhost:$PORTA" rodar
 assert_eq "localhost é aceito" "0" "$CODIGO"
+unset URL
+
+echo "base_do_servidor_vem_da_entrada_ou_da_variavel"
+# Entrada e variável vazias: erro que explica as duas saídas, sem rede.
+subir_servidor 200
+URL="" rodar
+assert_eq "nenhuma das duas: sai com 1" "1" "$CODIGO"
+assert_contains "nenhuma das duas: cita a variável" "$SAIDA_ERRO" "ENV_API_URL"
+assert_contains "nenhuma das duas: cita a entrada" "$SAIDA_ERRO" "url"
+assert_eq "nenhuma das duas: nada enviado" "0" "$(requisicoes)"
+# Só a variável do job: funciona.
+subir_servidor 200
+URL="" rodar "ENV_API_URL=http://127.0.0.1:$PORTA"
+assert_eq "só a variável: sai com 0" "0" "$CODIGO"
+assert_eq "só a variável: caminho" "/ingest/deploys" "$(jqt -r .path <<<"$(head -n1 "$SAIDA")")"
+# A entrada vence a variável (a variável aponta para uma porta sem ninguém).
+subir_servidor 200
+rodar "ENV_API_URL=http://127.0.0.1:1"
+assert_eq "entrada vence a variável: sai com 0" "0" "$CODIGO"
+assert_eq "entrada vence a variável: uma requisição" "1" "$(requisicoes)"
+# Só espaços (ou quebra de linha) vale como vazio, tanto na entrada quanto na variável.
+subir_servidor 200
+URL="   " rodar "ENV_API_URL=  "
+assert_eq "só espaços: sai com 1" "1" "$CODIGO"
+assert_eq "só espaços: nada enviado" "0" "$(requisicoes)"
+URL="  " rodar "ENV_API_URL=http://127.0.0.1:$PORTA"
+assert_eq "entrada só com espaços cai na variável: sai com 0" "0" "$CODIGO"
+URL=" http://127.0.0.1:$PORTA " rodar
+assert_eq "espaços em volta da base são aparados" "0" "$CODIGO"
+unset URL
+
+echo "o_caminho_e_interno"
+# Barra no fim, uma ou várias, não muda nada.
+for sufixo in "/" "///"; do
+  subir_servidor 200
+  URL="http://127.0.0.1:$PORTA$sufixo" rodar
+  assert_eq "base com '$sufixo' no fim: sai com 0" "0" "$CODIGO"
+  assert_eq "base com '$sufixo' no fim: caminho" "/ingest/deploys" "$(jqt -r .path <<<"$(head -n1 "$SAIDA")")"
+done
+# Prefixo de caminho da instalação (a API atrás de /api).
+subir_servidor 200
+URL="http://127.0.0.1:$PORTA/api" rodar
+assert_eq "prefixo /api: sai com 0" "0" "$CODIGO"
+assert_eq "prefixo /api: caminho" "/api/ingest/deploys" "$(jqt -r .path <<<"$(head -n1 "$SAIDA")")"
+# O formato antigo (endereço completo) é recusado com uma explicação, sem rede.
+for antigo in "/ingest/deploys" "/ingest/deploys/"; do
+  subir_servidor 200
+  URL="http://127.0.0.1:$PORTA$antigo" rodar
+  assert_eq "formato antigo '$antigo': sai com 1" "1" "$CODIGO"
+  assert_contains "formato antigo '$antigo': pede só a base" "$SAIDA_ERRO" "só a base"
+  assert_eq "formato antigo '$antigo': nada enviado" "0" "$(requisicoes)"
+done
+# Pergunta e fragmento não fazem sentido numa base.
+for lixo in "?a=1" "#x"; do
+  subir_servidor 200
+  URL="http://127.0.0.1:$PORTA$lixo" rodar
+  assert_eq "base com '$lixo': sai com 1" "1" "$CODIGO"
+  assert_contains "base com '$lixo': ::error::" "$SAIDA_ERRO" "::error::"
+  assert_eq "base com '$lixo': nada enviado" "0" "$(requisicoes)"
+done
 unset URL
 
 echo "resposta_401_ligado_falha"
@@ -178,7 +238,7 @@ for valor in no 0 "" talvez; do
   assert_eq "'$valor' mantém ligado: sai com 1" "1" "$CODIGO"
 done
 subir_servidor 500
-CODIGO_SEM=$(env -i PATH="$PATH" TMPDIR="$TMPD" ENV_URL="http://127.0.0.1:$PORTA/ingest/deploys" ENV_TOKEN="$TOKEN"   ENV_ENVIRONMENT=producao ENV_SERVICE=atlas-api bash "$SCRIPT" >/dev/null 2>&1; echo $?)
+CODIGO_SEM=$(env -i PATH="$PATH" TMPDIR="$TMPD" ENV_URL="http://127.0.0.1:$PORTA" ENV_TOKEN="$TOKEN"   ENV_ENVIRONMENT=producao ENV_SERVICE=atlas-api bash "$SCRIPT" >/dev/null 2>&1; echo $?)
 assert_eq "variável ausente mantém ligado: sai com 1" "1" "$CODIGO_SEM"
 
 echo "entrada_obrigatoria_falha_mesmo_com_fail_on_error_false"

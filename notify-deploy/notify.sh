@@ -4,7 +4,9 @@
 # Quem chama (o action.yml) entrega tudo por variáveis de ambiente, nunca por argumentos nem
 # por texto colado no script. Assim uma branch como `a"; rm -rf ~` é só texto, não comando.
 #
-#   ENV_URL, ENV_TOKEN, ENV_ENVIRONMENT, ENV_SERVICE   obrigatórias
+#   ENV_TOKEN, ENV_ENVIRONMENT, ENV_SERVICE            obrigatórias
+#   ENV_URL                                             base do .env (https://env.acme.example)
+#   ENV_API_URL                                         a mesma base, lida só se ENV_URL vier vazia
 #   ENV_BRANCH, ENV_COMMIT                              opcionais (commit vazio não é enviado)
 #   ENV_FAIL_ON_ERROR                                   só "false" (qualquer caixa) tolera falha
 #
@@ -38,17 +40,53 @@ exige() {
   [[ -n "${!1:-}" ]] || erro "A entrada $1 é obrigatória e veio vazia."
 }
 
-for nome in ENV_URL ENV_TOKEN ENV_ENVIRONMENT ENV_SERVICE; do
+for nome in ENV_TOKEN ENV_ENVIRONMENT ENV_SERVICE; do
   exige "$nome"
 done
 
+# Tira os espaços do começo e do fim (inclusive quebra de linha).
+apara() {
+  local texto="$1"
+  texto="${texto#"${texto%%[![:space:]]*}"}"
+  texto="${texto%"${texto##*[![:space:]]}"}"
+  printf '%s' "$texto"
+}
+
+# A base do .env vem da entrada `url` ou, se ela estiver vazia, da variável ENV_API_URL do job.
+# O caminho do aviso (/ingest/deploys) é detalhe desta action: quem usa informa só a base.
+base="$(apara "${ENV_URL:-}")"
+if [[ -z "$base" ]]; then
+  base="$(apara "${ENV_API_URL:-}")"
+fi
+if [[ -z "$base" ]]; then
+  erro "Informe a entrada url, ou defina a variável ENV_API_URL, com o endereço do .env (por exemplo, https://env.acme.example)."
+fi
+
+# Barras no fim não contam: https://env.acme.example/ é a mesma base.
+while [[ "$base" == */ ]]; do
+  base="${base%/}"
+done
+
+# Pergunta e fragmento não fazem sentido numa base.
+case "$base" in
+  *\?* | *\#*) erro "A url deve ser só a base do .env, sem ? nem # (por exemplo, https://env.acme.example)." ;;
+esac
+
+# Quem colou o endereço completo do formato antigo recebe uma explicação, em vez de um 404.
+CAMINHO="/ingest/deploys"
+case "$base" in
+  *"$CAMINHO") erro "Informe só a base do .env, sem $CAMINHO: a action o acrescenta sozinha (por exemplo, https://env.acme.example)." ;;
+esac
+
 # O token vai no cabeçalho: só por https, senão trafegaria em texto puro. `localhost` e
 # `127.0.0.1` ficam liberados para os testes.
-case "$ENV_URL" in
+case "$base" in
   https://*) ;;
-  http://localhost:* | http://localhost/* | http://127.0.0.1:* | http://127.0.0.1/*) ;;
+  http://localhost | http://localhost:* | http://localhost/* | http://127.0.0.1 | http://127.0.0.1:* | http://127.0.0.1/*) ;;
   *) erro "A url precisa começar com https:// (http:// só vale para localhost)." ;;
 esac
+
+endereco="$base$CAMINHO"
 
 TMP_CORPO="$(mktemp)"
 trap 'rm -f "$TMP_CORPO"' EXIT
@@ -76,7 +114,7 @@ status="$(printf 'header = "Authorization: Bearer %s"\n' "$ENV_TOKEN" | curl \
   --data "@$TMP_CORPO" \
   --output /dev/null \
   --write-out '%{http_code}' \
-  "$ENV_URL" 2>"$TMP_ERRO")" || codigo_curl=$?
+  "$endereco" 2>"$TMP_ERRO")" || codigo_curl=$?
 
 if [[ "$codigo_curl" -ne 0 ]]; then
   if [[ "$status" =~ ^[1-5][0-9][0-9]$ ]]; then
