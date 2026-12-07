@@ -8,7 +8,6 @@ inputs:
       Base do .env, como https://env.acme.example (sem o caminho do aviso, que a action
       acrescenta). Precisa ser https. Se ficar vazia, vale a variável ENV_API_URL.
     required: false
-    default: ${{ vars.ENV_API_URL }}
   token:
     description: Token de ingestão do projeto. Guarde num segredo do repositório.
     required: true
@@ -48,6 +47,8 @@ runs:
       shell: bash
       env:
         ENV_URL: ${{ inputs.url }}
+        # A variável do job vence; sem ela, a do repositório ou da organização (Variables).
+        ENV_API_URL: ${{ env.ENV_API_URL || vars.ENV_API_URL }}
         ENV_TOKEN: ${{ inputs.token }}
         ENV_ENVIRONMENT: ${{ inputs.environment }}
         ENV_SERVICE: ${{ inputs.service }}
