@@ -4,7 +4,9 @@
 # Quem chama (o action.yml) entrega tudo por variáveis de ambiente, nunca por argumentos nem
 # por texto colado no script. Assim uma branch como `a"; rm -rf ~` é só texto, não comando.
 #
-#   ENV_URL, ENV_TOKEN, ENV_ENVIRONMENT, ENV_SERVICE   obrigatórias
+#   ENV_TOKEN, ENV_ENVIRONMENT, ENV_SERVICE            obrigatórias
+#   ENV_URL                                             base do .env (https://env.acme.example)
+#   ENV_API_URL                                         a mesma base, lida só se ENV_URL vier vazia
 #   ENV_BRANCH, ENV_COMMIT                              opcionais (commit vazio não é enviado)
 #   ENV_FAIL_ON_ERROR                                   só "false" (qualquer caixa) tolera falha
 #
@@ -13,6 +15,10 @@
 #
 # Nunca ligar `set -x`: o token passaria pelo log.
 set -euo pipefail
+
+# Localidade fixa: as classes e faixas das validações abaixo ([A-Za-z0-9], [:space:]) valem só
+# para ASCII, igual em qualquer runner.
+export LC_ALL=C
 
 erro() {
   echo "::error::$1" >&2
@@ -38,17 +44,79 @@ exige() {
   [[ -n "${!1:-}" ]] || erro "A entrada $1 é obrigatória e veio vazia."
 }
 
-for nome in ENV_URL ENV_TOKEN ENV_ENVIRONMENT ENV_SERVICE; do
+for nome in ENV_TOKEN ENV_ENVIRONMENT ENV_SERVICE; do
   exige "$nome"
 done
 
-# O token vai no cabeçalho: só por https, senão trafegaria em texto puro. `localhost` e
-# `127.0.0.1` ficam liberados para os testes.
-case "$ENV_URL" in
-  https://*) ;;
-  http://localhost:* | http://localhost/* | http://127.0.0.1:* | http://127.0.0.1/*) ;;
+# O token entra numa configuração do curl lida do stdin: aspas, barra invertida ou quebra de linha
+# nele injetariam opções do curl. Token de verdade não tem nada disso. A mensagem não o repete.
+perigosos='[[:cntrl:]"\\]'
+if [[ "$ENV_TOKEN" =~ $perigosos ]]; then
+  erro "O token tem caracteres que não podem aparecer num token (aspas, barra invertida ou caractere de controle)."
+fi
+
+# Tira os espaços do começo e do fim (inclusive quebra de linha).
+apara() {
+  local texto="$1"
+  texto="${texto#"${texto%%[![:space:]]*}"}"
+  texto="${texto%"${texto##*[![:space:]]}"}"
+  printf '%s' "$texto"
+}
+
+# A base do .env vem da entrada `url` ou, se ela estiver vazia, da variável ENV_API_URL do job.
+# O caminho do aviso (/ingest/deploys) é detalhe desta action: quem usa informa só a base.
+base="$(apara "${ENV_URL:-}")"
+if [[ -z "$base" ]]; then
+  base="$(apara "${ENV_API_URL:-}")"
+fi
+if [[ -z "$base" ]]; then
+  erro "Informe a entrada url, ou defina a variável ENV_API_URL, com o endereço do .env (por exemplo, https://env.acme.example)."
+fi
+
+# Barras no fim não contam: https://env.acme.example/ é a mesma base.
+while [[ "$base" == */ ]]; do
+  base="${base%/}"
+done
+
+# Pergunta e fragmento não fazem sentido numa base.
+case "$base" in
+  *\?* | *\#*) erro "A url deve ser só a base do .env, sem ? nem # (por exemplo, https://env.acme.example)." ;;
+esac
+
+# Quem colou o endereço completo do formato antigo recebe uma explicação, em vez de um 404.
+CAMINHO="/ingest/deploys"
+case "$base" in
+  *"$CAMINHO") erro "Informe só a base do .env, sem $CAMINHO: a action o acrescenta sozinha (por exemplo, https://env.acme.example)." ;;
+esac
+
+# O token vai no cabeçalho, então o host precisa ser exatamente o que a pessoa escreveu. Validar só
+# o começo do texto não basta: em https://env.acme.example@outro.example o host de verdade é
+# `outro.example` (o que vem antes do `@` é usuário), e o curl também trata `\` como `/`. Por isso
+# uma base não pode ter espaço, caractere de controle, `\` nem `@`.
+proibidos='[[:cntrl:][:space:]\\@]'
+if [[ "$base" =~ $proibidos ]]; then
+  erro "A url não é um endereço válido (sem espaços, barra invertida ou @)."
+fi
+
+# Só por https, senão o token trafegaria em texto puro. `localhost` e `127.0.0.1` (com porta
+# opcional) ficam liberados em http, para os testes. O host é a parte entre `://` e a primeira `/`.
+case "$base" in
+  https://*)
+    host="${base#https://}"
+    host="${host%%/*}"
+    [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?$ ]] ||
+      erro "A url não é um endereço válido (host inválido)."
+    ;;
+  http://*)
+    host="${base#http://}"
+    host="${host%%/*}"
+    [[ "$host" =~ ^(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]] ||
+      erro "A url precisa começar com https:// (http:// só vale para localhost)."
+    ;;
   *) erro "A url precisa começar com https:// (http:// só vale para localhost)." ;;
 esac
+
+endereco="$base$CAMINHO"
 
 TMP_CORPO="$(mktemp)"
 trap 'rm -f "$TMP_CORPO"' EXIT
@@ -69,14 +137,14 @@ trap 'rm -f "$TMP_CORPO" "$TMP_ERRO"' EXIT
 
 codigo_curl=0
 status="$(printf 'header = "Authorization: Bearer %s"\n' "$ENV_TOKEN" | curl \
-  --fail --silent --show-error --max-time 15 --retry 3 \
+  --fail --silent --show-error --globoff --max-time 15 --retry 3 \
   -K - \
   -X POST \
   -H "Content-Type: application/json" \
   --data "@$TMP_CORPO" \
   --output /dev/null \
   --write-out '%{http_code}' \
-  "$ENV_URL" 2>"$TMP_ERRO")" || codigo_curl=$?
+  "$endereco" 2>"$TMP_ERRO")" || codigo_curl=$?
 
 if [[ "$codigo_curl" -ne 0 ]]; then
   if [[ "$status" =~ ^[1-5][0-9][0-9]$ ]]; then

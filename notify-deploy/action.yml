@@ -4,8 +4,11 @@ author: oabnerwilliam
 
 inputs:
   url:
-    description: Endereço completo do aviso, como https://api.acme.example/ingest/deploys. Precisa ser https.
-    required: true
+    description: >-
+      Base do .env, como https://env.acme.example (sem o caminho do aviso, que a action
+      acrescenta). Precisa ser https. Se ficar vazia, vale a variável de ambiente ENV_API_URL
+      do job, que o workflow define (veja o README).
+    required: false
   token:
     description: Token de ingestão do projeto. Guarde num segredo do repositório.
     required: true

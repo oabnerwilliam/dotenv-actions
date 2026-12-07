@@ -28,6 +28,10 @@ jobs:
     # Usa a action de verdade (`uses: ./notify-deploy`), do jeito que uma empresa a usaria.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        modo: [entrada, variavel-do-job]
     env:
       # Valor falso. Como não é um segredo do GitHub, ele aparece nos cabeçalhos dos passos até a
       # action o mascarar; depois disso o log mostra só `***`. O token nunca sair do script é
@@ -50,11 +54,23 @@ jobs:
           echo "O servidor falso não subiu" >&2
           exit 1
 
-      - name: Rodar a action
-        id: aviso
+      - name: Rodar a action (base na entrada url)
+        if: matrix.modo == 'entrada'
         uses: ./notify-deploy
         with:
-          url: http://127.0.0.1:38123/ingest/deploys
+          url: http://127.0.0.1:38123
+          token: ${{ env.TOKEN_FALSO }}
+          environment: producao
+          service: atlas-api
+
+      # Sem a entrada url: a base vem da variável ENV_API_URL do ambiente do passo. É o que a empresa
+      # faz com `env: ENV_API_URL: ${{ vars.ENV_API_URL }}` (a action não lê `vars` sozinha).
+      - name: Rodar a action (base na variável ENV_API_URL do ambiente)
+        if: matrix.modo == 'variavel-do-job'
+        uses: ./notify-deploy
+        env:
+          ENV_API_URL: http://127.0.0.1:38123
+        with:
           token: ${{ env.TOKEN_FALSO }}
           environment: producao
           service: atlas-api
