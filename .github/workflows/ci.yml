@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Conferir o shell (shellcheck)
+        run: shellcheck notify-deploy/notify.sh test/notify-deploy.test.sh
+
+      - name: Testes do script contra o servidor falso
+        run: bash test/notify-deploy.test.sh
+
+  action:
+    # Usa a action de verdade (`uses: ./notify-deploy`), do jeito que uma empresa a usaria.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Valor falso, só para provar que ele nunca aparece no log.
+      TOKEN_FALSO: envp_FALSO_do_ci_nao_e_um_token_de_verdade
+      PORTA: '38123'
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Subir o servidor falso
+        run: |
+          node test/fake-server.mjs "$PORTA" 200 "$RUNNER_TEMP/saida.jsonl" &
+          for _ in $(seq 1 50); do
+            [ -f "$RUNNER_TEMP/saida.jsonl.pronto" ] && exit 0
+            sleep 0.1
+          done
+          echo "O servidor falso não subiu" >&2
+          exit 1
+
+      - name: Rodar a action
+        id: aviso
+        uses: ./notify-deploy
+        with:
+          url: http://127.0.0.1:38123/ingest/deploys
+          token: ${{ env.TOKEN_FALSO }}
+          environment: producao
+          service: atlas-api
+
+      - name: Conferir o que o servidor recebeu
+        run: |
+          test "$(wc -l < "$RUNNER_TEMP/saida.jsonl")" -eq 1
+          linha="$(head -n1 "$RUNNER_TEMP/saida.jsonl")"
+          test "$(jq -r .authorization <<<"$linha")" = "Bearer $TOKEN_FALSO"
+          corpo="$(jq -r .body <<<"$linha")"
+          test "$(jq -r .environment <<<"$corpo")" = "producao"
+          test "$(jq -r .service <<<"$corpo")" = "atlas-api"
+          test "$(jq -r .branch <<<"$corpo")" = "$GITHUB_REF_NAME"
+          test "$(jq -r .commit <<<"$corpo")" = "$GITHUB_SHA"

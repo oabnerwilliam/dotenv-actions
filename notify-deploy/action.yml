@@ -1,0 +1,54 @@
+name: Avisar o .env de um deploy
+description: Avisa o .env, depois de um deploy, qual branch de qual serviço foi para qual ambiente.
+author: oabnerwilliam
+
+inputs:
+  url:
+    description: Endereço completo do aviso, como https://api.acme.example/ingest/deploys. Precisa ser https.
+    required: true
+  token:
+    description: Token de ingestão do projeto. Guarde num segredo do repositório.
+    required: true
+  environment:
+    description: Nome do ambiente como o seu pipeline o chama (por exemplo, producao).
+    required: true
+  service:
+    description: Nome do serviço, como cadastrado no .env.
+    required: true
+  branch:
+    description: Branch que foi publicada. Por padrão, a branch ou tag que disparou o workflow.
+    required: false
+    default: ${{ github.ref_name }}
+  commit:
+    description: Commit publicado. Por padrão, o commit que disparou o workflow.
+    required: false
+    default: ${{ github.sha }}
+  fail-on-error:
+    description: >-
+      Com "true" (padrão), o passo falha se o aviso não chegar. Com "false", vira só um
+      aviso no log e o deploy segue. Qualquer outro valor conta como "true".
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    # O token já vem mascarado quando sai de um segredo; isto garante o mesmo se alguém o passar
+    # de outro jeito. As entradas só entram por `env:`, nunca dentro do texto de `run:`.
+    - name: Mascarar o token
+      shell: bash
+      env:
+        ENV_TOKEN: ${{ inputs.token }}
+      run: echo "::add-mask::$ENV_TOKEN"
+
+    - name: Avisar o .env
+      shell: bash
+      env:
+        ENV_URL: ${{ inputs.url }}
+        ENV_TOKEN: ${{ inputs.token }}
+        ENV_ENVIRONMENT: ${{ inputs.environment }}
+        ENV_SERVICE: ${{ inputs.service }}
+        ENV_BRANCH: ${{ inputs.branch }}
+        ENV_COMMIT: ${{ inputs.commit }}
+        ENV_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+      run: bash "$GITHUB_ACTION_PATH/notify.sh"
