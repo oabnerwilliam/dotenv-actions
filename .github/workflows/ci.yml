@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modo: [entrada, variavel-do-repositorio]
+        modo: [entrada, variavel-do-job]
     env:
       # Valor falso. Como não é um segredo do GitHub, ele aparece nos cabeçalhos dos passos até a
       # action o mascarar; depois disso o log mostra só `***`. O token nunca sair do script é
@@ -63,11 +63,13 @@ jobs:
           environment: producao
           service: atlas-api
 
-      # Sem a entrada url: a base vem da variável ENV_API_URL do repositório (Settings, Variables),
-      # que aponta para o mesmo servidor falso. Prova que a action a lê sem o workflow repassá-la.
-      - name: Rodar a action (base na variável do repositório)
-        if: matrix.modo == 'variavel-do-repositorio'
+      # Sem a entrada url: a base vem da variável ENV_API_URL do ambiente do passo. É o que a empresa
+      # faz com `env: ENV_API_URL: ${{ vars.ENV_API_URL }}` (a action não lê `vars` sozinha).
+      - name: Rodar a action (base na variável ENV_API_URL do ambiente)
+        if: matrix.modo == 'variavel-do-job'
         uses: ./notify-deploy
+        env:
+          ENV_API_URL: http://127.0.0.1:38123
         with:
           token: ${{ env.TOKEN_FALSO }}
           environment: producao
