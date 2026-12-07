@@ -198,6 +198,59 @@ for lixo in "?a=1" "#x"; do
 done
 unset URL
 
+echo "o_token_so_vai_ao_host_pretendido"
+# O host de verdade é o que vem depois do `@` (ou da barra invertida): validar só o prefixo deixaria
+# o token ir para outro lugar. Todos estes casos devem ser recusados ANTES de qualquer rede, com a
+# mensagem de endereço inválido (e não por falha de conexão).
+subir_servidor 200
+# shellcheck disable=SC1003  # uma barra invertida literal, de propósito
+barra='\'
+for ruim in \
+  "https://env.acme.example@evil.invalid" \
+  "https://env.acme.example:443@evil.invalid" \
+  "https://evil.invalid${barra}@x" \
+  "https://evil.invalid${barra}.env.acme.example" \
+  "http://localhost:80@evil.invalid" \
+  "http://127.0.0.1:1@evil.invalid" \
+  "https://env.acme .example" \
+  $'https://env.acme.example\nevil.invalid' \
+  $'https://env.acme.example\tx' \
+  "https://" \
+  "https://:443" \
+  "https://-env.acme.example" \
+  "/"; do
+  URL="$ruim" rodar
+  assert_eq "base '$ruim': sai com 1" "1" "$CODIGO"
+  assert_contains "base '$ruim': endereço inválido" "$SAIDA_ERRO" "::error::"
+  assert_not_contains "base '$ruim': não tentou a rede" "$SAIDA_ERRO" "Não foi possível falar"
+  assert_not_contains "base '$ruim': sem token no log" "$SAIDA_ERRO$SAIDA_PADRAO" "$TOKEN"
+done
+# Os dois primeiros (userinfo) precisam da mensagem específica, para não passarem por falha de rede.
+URL="https://env.acme.example@evil.invalid" rodar
+assert_contains "userinfo: mensagem de endereço inválido" "$SAIDA_ERRO" "não é um endereço válido"
+URL="http://localhost:80@evil.invalid" rodar
+assert_contains "userinfo em localhost: mensagem de endereço inválido" "$SAIDA_ERRO" "não é um endereço válido"
+# O host de http precisa ser exatamente localhost ou 127.0.0.1, não um nome que comece assim.
+for ruim in "http://localhost.evil.invalid" "http://127.0.0.1.evil.invalid" "http://localhost:80.evil.invalid"; do
+  URL="$ruim" rodar
+  assert_eq "http '$ruim': sai com 1" "1" "$CODIGO"
+  assert_contains "http '$ruim': pede https" "$SAIDA_ERRO" "https://"
+done
+assert_eq "nada chegou ao servidor" "0" "$(requisicoes)"
+unset URL
+
+echo "token_com_caractere_perigoso"
+# O token entra numa configuração do curl lida do stdin: aspas, barra invertida e quebra de linha
+# poderiam injetar opções. É recusado antes de qualquer rede, sem aparecer no log.
+subir_servidor 200
+for perigoso in 'envp_a"b' 'envp_a\b' $'envp_a\nb' $'envp_a\tb'; do
+  rodar "ENV_TOKEN=$perigoso"
+  assert_eq "token com caractere perigoso: sai com 1" "1" "$CODIGO"
+  assert_contains "token com caractere perigoso: ::error::" "$SAIDA_ERRO" "::error::"
+  assert_not_contains "token com caractere perigoso: sem o valor no log" "$SAIDA_ERRO$SAIDA_PADRAO" "envp_a"
+done
+assert_eq "token perigoso: nada enviado" "0" "$(requisicoes)"
+
 echo "resposta_401_ligado_falha"
 subir_servidor 401
 rodar ENV_FAIL_ON_ERROR=true

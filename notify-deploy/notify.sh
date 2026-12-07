@@ -44,6 +44,13 @@ for nome in ENV_TOKEN ENV_ENVIRONMENT ENV_SERVICE; do
   exige "$nome"
 done
 
+# O token entra numa configuração do curl lida do stdin: aspas, barra invertida ou quebra de linha
+# nele injetariam opções do curl. Token de verdade não tem nada disso. A mensagem não o repete.
+perigosos='[[:cntrl:]"\\]'
+if [[ "$ENV_TOKEN" =~ $perigosos ]]; then
+  erro "O token tem caracteres que não podem aparecer num token (aspas, barra invertida ou caractere de controle)."
+fi
+
 # Tira os espaços do começo e do fim (inclusive quebra de linha).
 apara() {
   local texto="$1"
@@ -78,11 +85,30 @@ case "$base" in
   *"$CAMINHO") erro "Informe só a base do .env, sem $CAMINHO: a action o acrescenta sozinha (por exemplo, https://env.acme.example)." ;;
 esac
 
-# O token vai no cabeçalho: só por https, senão trafegaria em texto puro. `localhost` e
-# `127.0.0.1` ficam liberados para os testes.
+# O token vai no cabeçalho, então o host precisa ser exatamente o que a pessoa escreveu. Validar só
+# o começo do texto não basta: em https://env.acme.example@outro.example o host de verdade é
+# `outro.example` (o que vem antes do `@` é usuário), e o curl também trata `\` como `/`. Por isso
+# uma base não pode ter espaço, caractere de controle, `\` nem `@`.
+proibidos='[[:cntrl:][:space:]\\@]'
+if [[ "$base" =~ $proibidos ]]; then
+  erro "A url não é um endereço válido (sem espaços, barra invertida ou @)."
+fi
+
+# Só por https, senão o token trafegaria em texto puro. `localhost` e `127.0.0.1` (com porta
+# opcional) ficam liberados em http, para os testes. O host é a parte entre `://` e a primeira `/`.
 case "$base" in
-  https://*) ;;
-  http://localhost | http://localhost:* | http://localhost/* | http://127.0.0.1 | http://127.0.0.1:* | http://127.0.0.1/*) ;;
+  https://*)
+    host="${base#https://}"
+    host="${host%%/*}"
+    [[ "$host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?$ ]] ||
+      erro "A url não é um endereço válido (host inválido)."
+    ;;
+  http://*)
+    host="${base#http://}"
+    host="${host%%/*}"
+    [[ "$host" =~ ^(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]] ||
+      erro "A url precisa começar com https:// (http:// só vale para localhost)."
+    ;;
   *) erro "A url precisa começar com https:// (http:// só vale para localhost)." ;;
 esac
 
