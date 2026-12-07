@@ -1,0 +1,74 @@
+# notify-deploy
+
+Avisa o [.env](https://github.com/oabnerwilliam/dotenv), ao fim de um deploy, qual branch de qual serviço foi para qual ambiente. É a chamada `POST /ingest/deploys` do painel **Aviso do pipeline**, empacotada como action.
+
+## Uso
+
+Coloque no fim do job de deploy:
+
+```yaml
+- name: Avisar o .env
+  uses: oabnerwilliam/dotenv-actions/notify-deploy@v1
+  with:
+    url: https://api.acme.example/ingest/deploys
+    token: ${{ secrets.ENV_INGEST_TOKEN }}
+    environment: producao
+    service: atlas-api
+```
+
+O endereço (`url`) e o token aparecem no painel **Aviso do pipeline**, nas Configurações do projeto. O token é mostrado uma vez só: guarde-o num segredo do repositório (`ENV_INGEST_TOKEN` no exemplo).
+
+### Não derrubar o deploy se o .env estiver fora do ar
+
+```yaml
+- uses: oabnerwilliam/dotenv-actions/notify-deploy@v1
+  if: success()
+  with:
+    url: https://api.acme.example/ingest/deploys
+    token: ${{ secrets.ENV_INGEST_TOKEN }}
+    environment: producao
+    service: atlas-api
+    fail-on-error: 'false'
+```
+
+Com `fail-on-error: 'false'`, se o aviso não chegar o passo termina verde e deixa um `warning` no log.
+
+## Entradas
+
+| Entrada | Obrigatória | Padrão | O que é |
+|---|---|---|---|
+| `url` | sim | — | Endereço completo do aviso. Precisa ser `https://` |
+| `token` | sim | — | Token de ingestão do projeto |
+| `environment` | sim | — | Ambiente, como o seu pipeline o chama |
+| `service` | sim | — | Serviço, como cadastrado no .env (nome ou id do repositório) |
+| `branch` | não | branch ou tag do workflow | Branch publicada |
+| `commit` | não | commit do workflow | Commit publicado. Vazio é aceito |
+| `fail-on-error` | não | `'true'` | Só `'false'` (em qualquer caixa) tolera falha. Qualquer outro valor falha |
+
+## O que ela faz e não faz
+
+- **Falha de verdade** (passo vermelho) quando falta uma entrada obrigatória ou a `url` não é `https://`. São erros de configuração, e `fail-on-error: 'false'` não os esconde.
+- **Obedece a `fail-on-error`** quando o aviso em si falha: API fora do ar, token recusado ou nomes não aceitos.
+- **Cuida do token**: ele é mascarado no log e enviado ao `curl` por stdin, não pela linha de comando.
+- **Não executa o que vier nas entradas**: branch ou serviço com aspas, `$(...)` ou crase viram texto no JSON, nunca comando.
+- Exige runner **Linux ou macOS** (usa `bash`, `curl` e `jq`, que já vêm no `ubuntu-latest`). Windows não é suportado.
+- Só **avisa**: não lê nada do seu repositório nem faz outra chamada além da do aviso.
+
+## Segurança: fixe por SHA se a sua empresa exige
+
+`@v1` acompanha as correções, mas é uma tag móvel. Para fixar uma versão exata, use o SHA do commit de uma release:
+
+```yaml
+uses: oabnerwilliam/dotenv-actions/notify-deploy@<sha-do-commit> # v1.0.0
+```
+
+O código inteiro está em [`notify.sh`](notify.sh), com menos de 100 linhas, para quem quiser ler antes de usar.
+
+## Desenvolvimento
+
+```bash
+shellcheck notify-deploy/notify.sh test/notify-deploy.test.sh
+bash test/notify-deploy.test.sh   # precisa de bash, curl, jq e node
+```
+
+Os testes sobem um servidor falso local (`test/fake-server.mjs`); nada sai da máquina.
