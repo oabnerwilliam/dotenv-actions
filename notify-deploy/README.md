@@ -73,6 +73,7 @@ Com `fail-on-error: 'false'`, se o aviso não chegar o passo termina verde e dei
 - **Falha de verdade** (passo vermelho) quando falta uma entrada obrigatória, quando não há base (`url` e `ENV_API_URL` vazias), quando a base não é `https://`, tem `?` ou `#`, ou ainda termina em `/ingest/deploys` (o formato da v1; a action acrescenta o caminho). São erros de configuração, e `fail-on-error: 'false'` não os esconde.
 - **Obedece a `fail-on-error`** quando o aviso em si falha: API fora do ar, token recusado ou nomes não aceitos.
 - **Cuida do token**: ele é mascarado no log e enviado ao `curl` por stdin, não pela linha de comando. A base é validada pelo **host de verdade**: espaço, `\`, `@` (que esconderia outro host, como em `https://env.acme.example@outro.example`) e caractere de controle são recusados. Em `http://`, só `localhost` e `127.0.0.1`, com porta opcional. Um token com aspas, `\` ou caractere de controle também é recusado.
+- O host aceita só letras, números, `.` e `-` (mais a porta). Nomes com acento (IDN) e endereços IPv6 entre colchetes não são aceitos; para um IDN, use a forma `xn--...`.
 - Um prefixo de caminho legítimo (`https://env.acme.example/api`) vale. Só quem tem uma base que termina exatamente em `/ingest/deploys` recebe o aviso do formato antigo.
 - **Não executa o que vier nas entradas**: branch ou serviço com aspas, `$(...)` ou crase viram texto no JSON, nunca comando.
 - Exige runner **Linux ou macOS** (usa `bash`, `curl` e `jq`, que já vêm no `ubuntu-latest`). Windows não é suportado.

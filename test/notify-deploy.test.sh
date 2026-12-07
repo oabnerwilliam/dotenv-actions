@@ -239,6 +239,18 @@ done
 assert_eq "nada chegou ao servidor" "0" "$(requisicoes)"
 unset URL
 
+echo "chaves_e_colchetes_na_base_nao_viram_varias_requisicoes"
+# Sem `--globoff`, o curl expandiria {a,b} e [1-3] em várias requisições e concatenaria os status.
+subir_servidor 200
+URL="http://127.0.0.1:$PORTA/{a,b}" rodar
+assert_eq "chaves no caminho: sai com 0" "0" "$CODIGO"
+assert_eq "chaves no caminho: uma só requisição" "1" "$(requisicoes)"
+subir_servidor 200
+URL="http://127.0.0.1:$PORTA/x[1-3]" rodar
+assert_eq "colchetes no caminho: sai com 0" "0" "$CODIGO"
+assert_eq "colchetes no caminho: uma só requisição" "1" "$(requisicoes)"
+unset URL
+
 echo "token_com_caractere_perigoso"
 # O token entra numa configuração do curl lida do stdin: aspas, barra invertida e quebra de linha
 # poderiam injetar opções. É recusado antes de qualquer rede, sem aparecer no log.

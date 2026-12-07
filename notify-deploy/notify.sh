@@ -16,6 +16,10 @@
 # Nunca ligar `set -x`: o token passaria pelo log.
 set -euo pipefail
 
+# Localidade fixa: as classes e faixas das validações abaixo ([A-Za-z0-9], [:space:]) valem só
+# para ASCII, igual em qualquer runner.
+export LC_ALL=C
+
 erro() {
   echo "::error::$1" >&2
   exit 1
@@ -133,7 +137,7 @@ trap 'rm -f "$TMP_CORPO" "$TMP_ERRO"' EXIT
 
 codigo_curl=0
 status="$(printf 'header = "Authorization: Bearer %s"\n' "$ENV_TOKEN" | curl \
-  --fail --silent --show-error --max-time 15 --retry 3 \
+  --fail --silent --show-error --globoff --max-time 15 --retry 3 \
   -K - \
   -X POST \
   -H "Content-Type: application/json" \
