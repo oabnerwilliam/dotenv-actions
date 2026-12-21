@@ -10,8 +10,17 @@ inputs:
       do job, que o workflow define (veja o README).
     required: false
   token:
-    description: Token de ingestão do projeto. Guarde num segredo do repositório.
-    required: true
+    description: >-
+      Token de ingestão do projeto. Guarde num segredo do repositório. Se ficar vazio, a action
+      prova quem é pela identidade do job (OIDC): o job precisa de `permissions: id-token: write`
+      e a entrada project é obrigatória.
+    required: false
+  project:
+    description: >-
+      Identificador do projeto, mostrado no painel Aviso do pipeline do .env. Obrigatório sem
+      token: a identidade do job diz de qual repositório vem o aviso, e esta entrada diz a qual
+      projeto ele se destina. Ignorado quando há token.
+    required: false
   environment:
     description: Nome do ambiente como o seu pipeline o chama (por exemplo, producao).
     required: true
@@ -37,8 +46,10 @@ runs:
   using: composite
   steps:
     # O token já vem mascarado quando sai de um segredo; isto garante o mesmo se alguém o passar
-    # de outro jeito. As entradas só entram por `env:`, nunca dentro do texto de `run:`.
+    # de outro jeito. As entradas só entram por `env:`, nunca dentro do texto de `run:`. Sem token
+    # (modo OIDC) não há o que mascarar aqui: o script mascara o JWT assim que o recebe.
     - name: Mascarar o token
+      if: inputs.token != ''
       shell: bash
       env:
         ENV_TOKEN: ${{ inputs.token }}
@@ -49,6 +60,7 @@ runs:
       env:
         ENV_URL: ${{ inputs.url }}
         ENV_TOKEN: ${{ inputs.token }}
+        ENV_PROJECT: ${{ inputs.project }}
         ENV_ENVIRONMENT: ${{ inputs.environment }}
         ENV_SERVICE: ${{ inputs.service }}
         ENV_BRANCH: ${{ inputs.branch }}

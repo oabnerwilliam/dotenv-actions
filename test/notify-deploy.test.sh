@@ -9,6 +9,12 @@ SCRIPT="$AQUI/../notify-deploy/notify.sh"
 SERVIDOR="$AQUI/fake-server.mjs"
 TMPD="$(mktemp -d)"
 TOKEN="envp_TESTE_FALSO_nao_e_um_token_de_verdade"
+# Modo sem segredo (OIDC): o servidor falso entrega este JWT (três partes, sem assinatura de verdade)
+# a quem pedir com o token de pedido certo.
+PROJETO="3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6f"
+PEDIDO="oidc-pedido-falso-do-teste"
+JWT_FALSO="eyJhbGciOiJSUzI1NiJ9.eyJyZXBvc2l0b3J5IjoiYWNtZS9hdGxhcy1hcGkifQ.QVNTSU5BVFVSQS1GQUxTQQ"
+export OIDC_REQUEST_TOKEN="$PEDIDO" OIDC_JWT="$JWT_FALSO"
 SERVER_PID=""
 
 falhas=0
@@ -78,6 +84,16 @@ rodar() {
 }
 
 requisicoes() { wc -l <"$SAIDA" | tr -d ' '; }
+
+# Quantas requisições de um método (GET = pedido do JWT, POST = aviso) o servidor recebeu.
+contar() { grep -c "\"method\":\"$1\"" "$SAIDA" || true; }
+
+# Como `rodar`, mas no modo sem segredo: sem token, com o projeto e as variáveis do runner.
+rodar_oidc() {
+  rodar ENV_TOKEN= ENV_PROJECT="$PROJETO" \
+    ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:$PORTA/_oidc?api-version=2.0" \
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN="$PEDIDO" "$@"
+}
 
 echo "corpo_tem_os_campos"
 subir_servidor 200
@@ -310,6 +326,161 @@ echo "entrada_obrigatoria_falha_mesmo_com_fail_on_error_false"
 subir_servidor 200
 rodar ENV_FAIL_ON_ERROR=false ENV_TOKEN=
 assert_eq "configuração errada continua falhando" "1" "$CODIGO"
+
+echo "oidc_sem_permissao_do_job"
+# Sem `permissions: id-token: write` o runner não expõe as duas variáveis: é erro de configuração,
+# mesmo com fail-on-error desligado, e a mensagem diz o que fazer.
+subir_servidor 202
+for faltando in ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN; do
+  rodar_oidc "$faltando=" ENV_FAIL_ON_ERROR=false
+  assert_eq "sem $faltando: sai com 1" "1" "$CODIGO"
+  assert_contains "sem $faltando: explica a permissão" "$SAIDA_ERRO" "id-token: write"
+  assert_contains "sem $faltando: ::error::" "$SAIDA_ERRO" "::error::"
+done
+assert_eq "sem permissão: nada pedido nem enviado" "0" "$(requisicoes)"
+
+echo "oidc_exige_o_projeto"
+subir_servidor 202
+# shellcheck disable=SC2016  # `$(...)` e crase ficam literais, de propósito
+for ruim in "" "abc" "3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6" "3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6fa" \
+  "3f2b8c1e5d4a4e7b9c6d1a2b3c4d5e6f" '"; touch '"$TMPD"'/pwned' '$(touch '"$TMPD"'/pwned)' 'x`touch '"$TMPD"'/pwned`'; do
+  rodar_oidc "ENV_PROJECT=$ruim" ENV_FAIL_ON_ERROR=false
+  assert_eq "project '$ruim': sai com 1" "1" "$CODIGO"
+  assert_contains "project '$ruim': ::error::" "$SAIDA_ERRO" "::error::"
+done
+assert_eq "project ruim: nada pedido nem enviado" "0" "$(requisicoes)"
+assert_eq "project ruim: nada foi executado" "nao" "$([[ -e "$TMPD/pwned" ]] && echo sim || echo nao)"
+# Maiúsculas valem.
+subir_servidor 202
+rodar_oidc "ENV_PROJECT=3F2B8C1E-5D4A-4E7B-9C6D-1A2B3C4D5E6F"
+assert_eq "project em maiúsculas: sai com 0" "0" "$CODIGO"
+
+echo "oidc_caminho_feliz"
+subir_servidor 202
+rodar_oidc
+assert_eq "oidc: sai com 0" "0" "$CODIGO"
+assert_eq "oidc: um pedido do JWT" "1" "$(contar GET)"
+assert_eq "oidc: um aviso" "1" "$(contar POST)"
+pedido="$(grep '"method":"GET"' "$SAIDA" | head -n1)"
+assert_eq "oidc: pede com o token de pedido" "bearer $PEDIDO" "$(jqt -r .authorization <<<"$pedido")"
+assert_eq "oidc: audiência igual à base" "http://127.0.0.1:$PORTA" "$(jqt -r .audience <<<"$pedido")"
+assert_contains "oidc: audiência codificada na URL" "$(jqt -r .path <<<"$pedido")" "audience=http%3A%2F%2F127.0.0.1%3A$PORTA"
+assert_contains "oidc: mantém a pergunta que o runner já trouxe" "$(jqt -r .path <<<"$pedido")" "api-version=2.0&audience="
+aviso="$(grep '"method":"POST"' "$SAIDA" | head -n1)"
+assert_eq "oidc: o aviso vai com o JWT" "Bearer $JWT_FALSO" "$(jqt -r .authorization <<<"$aviso")"
+assert_eq "oidc: o aviso cita o projeto" "$PROJETO" "$(jqt -r .projectId <<<"$aviso")"
+assert_eq "oidc: caminho do aviso" "/ingest/deploys" "$(jqt -r .path <<<"$aviso")"
+corpo="$(jqt -r .body <<<"$aviso")"
+assert_eq "oidc: environment" "producao" "$(jqt -r .environment <<<"$corpo")"
+assert_eq "oidc: service" "atlas-api" "$(jqt -r .service <<<"$corpo")"
+assert_eq "oidc: o corpo não leva o projeto" "false" "$(jqt 'has("project")' <<<"$corpo")"
+
+echo "oidc_endereco_do_runner_sem_pergunta"
+subir_servidor 202
+rodar_oidc ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:$PORTA/_oidc"
+assert_eq "endereço sem pergunta: sai com 0" "0" "$CODIGO"
+assert_contains "endereço sem pergunta: acrescenta com ?" \
+  "$(jqt -r .path <<<"$(grep '"method":"GET"' "$SAIDA" | head -n1)")" "/_oidc?audience="
+
+echo "oidc_audiencia_e_a_base_sem_barra_no_fim"
+subir_servidor 202
+URL="http://127.0.0.1:$PORTA/api//" rodar_oidc
+assert_eq "base com prefixo e barras: sai com 0" "0" "$CODIGO"
+assert_eq "base com prefixo e barras: audiência" "http://127.0.0.1:$PORTA/api" \
+  "$(jqt -r .audience <<<"$(grep '"method":"GET"' "$SAIDA" | head -n1)")"
+unset URL
+
+echo "oidc_nao_vaza_o_jwt_nem_o_token_de_pedido"
+subir_servidor 202
+rodar_oidc
+assert_contains "oidc: mascara o JWT" "$SAIDA_PADRAO" "::add-mask::$JWT_FALSO"
+sem_mascara="$(grep -v '::add-mask::' <<<"$SAIDA_PADRAO"; echo "$SAIDA_ERRO")"
+assert_not_contains "oidc: o JWT só aparece na linha do add-mask" "$sem_mascara" "$JWT_FALSO"
+assert_not_contains "oidc: o token de pedido nunca aparece" "$SAIDA_PADRAO$SAIDA_ERRO" "$PEDIDO"
+# Nos erros também.
+subir_servidor 401
+rodar_oidc
+assert_eq "oidc 401: sai com 1" "1" "$CODIGO"
+sem_mascara="$(grep -v '::add-mask::' <<<"$SAIDA_PADRAO"; echo "$SAIDA_ERRO")"
+assert_not_contains "oidc 401: sem JWT no log fora do add-mask" "$sem_mascara" "$JWT_FALSO"
+assert_not_contains "oidc 401: sem token de pedido no log" "$SAIDA_PADRAO$SAIDA_ERRO" "$PEDIDO"
+
+echo "oidc_endereco_do_jwt_so_por_https_ou_local"
+subir_servidor 202
+for ruim in "http://api.evil.invalid/idtoken?x=1" "https://api.acme.example@evil.invalid/idtoken" "ftp://x/y" "/idtoken"; do
+  rodar_oidc "ACTIONS_ID_TOKEN_REQUEST_URL=$ruim"
+  assert_eq "endereço do JWT '$ruim': sai com 1" "1" "$CODIGO"
+  assert_contains "endereço do JWT '$ruim': ::error::" "$SAIDA_ERRO" "::error::"
+  assert_not_contains "endereço do JWT '$ruim': sem token de pedido no log" "$SAIDA_ERRO$SAIDA_PADRAO" "$PEDIDO"
+done
+assert_eq "endereço do JWT ruim: nada enviado" "0" "$(requisicoes)"
+rodar_oidc "ACTIONS_ID_TOKEN_REQUEST_TOKEN=a\"b"
+assert_eq "token de pedido com aspas: sai com 1" "1" "$CODIGO"
+assert_eq "token de pedido com aspas: nada enviado" "0" "$(requisicoes)"
+
+echo "oidc_falha_ao_pedir_o_jwt"
+OIDC_STATUS=500 subir_servidor 202
+rodar_oidc ENV_FAIL_ON_ERROR=false
+assert_eq "jwt 500 desligado: sai com 0" "0" "$CODIGO"
+assert_contains "jwt 500 desligado: ::warning::" "$SAIDA_ERRO" "::warning::"
+assert_not_contains "jwt 500 desligado: sem ::error::" "$SAIDA_ERRO" "::error::"
+assert_eq "jwt 500 desligado: aviso não enviado" "0" "$(contar POST)"
+rodar_oidc ENV_FAIL_ON_ERROR=true
+assert_eq "jwt 500 ligado: sai com 1" "1" "$CODIGO"
+assert_contains "jwt 500 ligado: ::error::" "$SAIDA_ERRO" "::error::"
+assert_eq "jwt 500 ligado: aviso não enviado" "0" "$(contar POST)"
+subir_servidor 202
+rodar_oidc ACTIONS_ID_TOKEN_REQUEST_TOKEN=token-errado ENV_FAIL_ON_ERROR=true
+assert_eq "pedido recusado (401): sai com 1" "1" "$CODIGO"
+assert_eq "pedido recusado (401): aviso não enviado" "0" "$(contar POST)"
+
+echo "oidc_resposta_que_nao_e_um_jwt"
+for lixo in "nao-e-um-jwt" "a.b" "a.b.c.d" "a..c" 'a.b.c"d' "a.b.c d"; do
+  OIDC_JWT="$lixo" subir_servidor 202
+  rodar_oidc
+  assert_eq "value '$lixo': sai com 1" "1" "$CODIGO"
+  assert_contains "value '$lixo': ::error::" "$SAIDA_ERRO" "::error::"
+  assert_eq "value '$lixo': aviso não enviado" "0" "$(contar POST)"
+done
+
+echo "modo_token_ignora_o_projeto_e_o_oidc"
+subir_servidor 202
+rodar ENV_PROJECT="$PROJETO" ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:$PORTA/_oidc" ACTIONS_ID_TOKEN_REQUEST_TOKEN="$PEDIDO"
+assert_eq "token + projeto: sai com 0" "0" "$CODIGO"
+assert_eq "token + projeto: nenhum pedido de JWT" "0" "$(contar GET)"
+aviso="$(head -n1 "$SAIDA")"
+assert_eq "token + projeto: autorização é o token" "Bearer $TOKEN" "$(jqt -r .authorization <<<"$aviso")"
+assert_eq "token + projeto: sem cabeçalho de projeto" "null" "$(jqt -r .projectId <<<"$aviso")"
+subir_servidor 202
+rodar ENV_PROJECT="isto não é um uuid"
+assert_eq "token + projeto inválido: o projeto é ignorado" "0" "$CODIGO"
+
+echo "aviso_repete_o_409"
+# O .env responde 409 quando o aviso chega antes de a pessoa terminar de cadastrar o ambiente ou o
+# serviço (corrida). Até 3 tentativas, só para 409.
+subir_servidor 409,409,202
+rodar
+assert_eq "409,409,202: sai com 0" "0" "$CODIGO"
+assert_eq "409,409,202: três chamadas" "3" "$(contar POST)"
+subir_servidor 409
+rodar ENV_FAIL_ON_ERROR=true
+assert_eq "409 sempre ligado: sai com 1" "1" "$CODIGO"
+assert_eq "409 sempre ligado: três chamadas" "3" "$(contar POST)"
+assert_contains "409 sempre ligado: cita o status" "$SAIDA_ERRO" "409"
+subir_servidor 409
+rodar ENV_FAIL_ON_ERROR=false
+assert_eq "409 sempre desligado: sai com 0" "0" "$CODIGO"
+assert_eq "409 sempre desligado: três chamadas" "3" "$(contar POST)"
+assert_contains "409 sempre desligado: ::warning::" "$SAIDA_ERRO" "::warning::"
+subir_servidor 401
+rodar
+assert_eq "401 não repete: sai com 1" "1" "$CODIGO"
+assert_eq "401 não repete: uma chamada" "1" "$(contar POST)"
+subir_servidor 409,202
+rodar_oidc
+assert_eq "409 no modo sem segredo: sai com 0" "0" "$CODIGO"
+assert_eq "409 no modo sem segredo: o JWT é pedido uma vez" "1" "$(contar GET)"
+assert_eq "409 no modo sem segredo: duas chamadas do aviso" "2" "$(contar POST)"
 
 echo
 if [[ "$falhas" -gt 0 ]]; then

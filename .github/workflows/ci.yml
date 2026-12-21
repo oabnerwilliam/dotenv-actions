@@ -85,3 +85,56 @@ jobs:
           test "$(jq -r .service <<<"$corpo")" = "atlas-api"
           test "$(jq -r .branch <<<"$corpo")" = "$GITHUB_REF_NAME"
           test "$(jq -r .commit <<<"$corpo")" = "$GITHUB_SHA"
+
+  oidc:
+    # Modo sem segredo, com o GitHub de verdade: prova que as variáveis do runner chegam a uma action
+    # composite e que o JWT sai com a audiência pedida. Fica fora de PR vindo de fork, que não recebe
+    # `id-token`. `permissions` do job substitui as do workflow, por isso `contents: read` de novo.
+    if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PORTA: '38124'
+      PROJETO: 3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6f
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Subir o servidor falso
+        run: |
+          node test/fake-server.mjs "$PORTA" 200 "$RUNNER_TEMP/saida.jsonl" &
+          for _ in $(seq 1 50); do
+            [ -f "$RUNNER_TEMP/saida.jsonl.pronto" ] && exit 0
+            sleep 0.1
+          done
+          echo "O servidor falso não subiu" >&2
+          exit 1
+
+      - name: Rodar a action sem token
+        uses: ./notify-deploy
+        with:
+          url: http://127.0.0.1:${{ env.PORTA }}
+          project: ${{ env.PROJETO }}
+          environment: producao
+          service: atlas-api
+
+      - name: Conferir o JWT que o servidor recebeu
+        run: |
+          test "$(wc -l < "$RUNNER_TEMP/saida.jsonl")" -eq 1
+          linha="$(head -n1 "$RUNNER_TEMP/saida.jsonl")"
+          test "$(jq -r .projectId <<<"$linha")" = "$PROJETO"
+          autorizacao="$(jq -r .authorization <<<"$linha")"
+          test "${autorizacao#Bearer }" != "$autorizacao"
+          jwt="${autorizacao#Bearer }"
+          # O meio do JWT é o JSON dos claims, em base64url sem preenchimento.
+          meio="$(cut -d. -f2 <<<"$jwt" | tr '_-' '/+')"
+          while [ $((${#meio} % 4)) -ne 0 ]; do meio="$meio="; done
+          claims="$(base64 -d <<<"$meio")"
+          test "$(jq -r .aud <<<"$claims")" = "http://127.0.0.1:$PORTA"
+          test "$(jq -r .repository <<<"$claims")" = "$GITHUB_REPOSITORY"
+          test "$(jq -r .iss <<<"$claims")" = "https://token.actions.githubusercontent.com"
