@@ -375,6 +375,13 @@ assert_eq "oidc: environment" "producao" "$(jqt -r .environment <<<"$corpo")"
 assert_eq "oidc: service" "atlas-api" "$(jqt -r .service <<<"$corpo")"
 assert_eq "oidc: o corpo não leva o projeto" "false" "$(jqt 'has("project")' <<<"$corpo")"
 
+echo "oidc_endereco_do_runner_sem_pergunta"
+subir_servidor 202
+rodar_oidc ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:$PORTA/_oidc"
+assert_eq "endereço sem pergunta: sai com 0" "0" "$CODIGO"
+assert_contains "endereço sem pergunta: acrescenta com ?" \
+  "$(jqt -r .path <<<"$(grep '"method":"GET"' "$SAIDA" | head -n1)")" "/_oidc?audience="
+
 echo "oidc_audiencia_e_a_base_sem_barra_no_fim"
 subir_servidor 202
 URL="http://127.0.0.1:$PORTA/api//" rodar_oidc

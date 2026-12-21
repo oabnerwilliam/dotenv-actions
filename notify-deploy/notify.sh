@@ -77,7 +77,7 @@ else
   fi
   # O identificador vira cabeçalho: só o formato de um UUID passa, nada mais.
   if [[ ! "${ENV_PROJECT:-}" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
-    erro "Sem token, informe a entrada project com o identificador do projeto (um UUID, mostrado no painel Aviso do pipeline do .env)."
+    erro "Sem token, informe a entrada project com o identificador do projeto (um UUID, mostrado no painel Aviso do pipeline do .env). Se você esperava usar um token, ele veio vazio: o segredo existe e está disponível neste evento?"
   fi
 fi
 

@@ -118,7 +118,7 @@ jobs:
       - name: Rodar a action sem token
         uses: ./notify-deploy
         with:
-          url: http://127.0.0.1:38124
+          url: http://127.0.0.1:${{ env.PORTA }}
           project: ${{ env.PROJETO }}
           environment: producao
           service: atlas-api

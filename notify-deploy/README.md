@@ -42,6 +42,8 @@ jobs:
 
 Antes, um administrador cadastra o repositório (`dono/nome`) no painel **Aviso do pipeline** do projeto, na seção **Repositórios autorizados**. O painel mostra o identificador do projeto e o trecho já preenchido.
 
+- Exige a **v2.1.0 ou mais nova** (a `@v2` acompanha; quem fixou por SHA da v2.0.0 precisa trocar).
+- A `url` precisa ser exatamente o endereço público que o painel mostra: ela é a audiência do JWT, e a API a compara com o seu endereço público. Uma diferença (inclusive de prefixo de caminho) dá 401.
 - Basta **omitir** `token`. A entrada `project` passa a ser obrigatória; com `token`, ela é ignorada.
 - `permissions` do **job** (ou do workflow) **substitui** os padrões: ao pedir `id-token: write`, declare também `contents: read` se o job usa o `actions/checkout`. Sem `id-token: write` a action falha com uma explicação, mesmo com `fail-on-error: 'false'`.
 - A audiência do JWT é a `url` do .env, então um JWT pedido para um .env não vale em outro.
