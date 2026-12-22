@@ -138,3 +138,25 @@ jobs:
           test "$(jq -r .aud <<<"$claims")" = "http://127.0.0.1:$PORTA"
           test "$(jq -r .repository <<<"$claims")" = "$GITHUB_REPOSITORY"
           test "$(jq -r .iss <<<"$claims")" = "https://token.actions.githubusercontent.com"
+
+      # O caso mínimo, do repositório já confirmado: sem project e sem a entrada url (a base vem de
+      # ENV_API_URL, que aponta para o servidor falso; o endereço oficial embutido nunca é chamado
+      # no CI). O aviso sai sem o cabeçalho de projeto e com um JWT novo.
+      - name: Rodar a action sem token, sem project e sem url
+        uses: ./notify-deploy
+        env:
+          ENV_API_URL: http://127.0.0.1:${{ env.PORTA }}
+        with:
+          environment: producao
+          service: atlas-api
+
+      - name: Conferir o aviso sem project
+        run: |
+          test "$(wc -l < "$RUNNER_TEMP/saida.jsonl")" -eq 2
+          linha="$(tail -n1 "$RUNNER_TEMP/saida.jsonl")"
+          test "$(jq -r .projectId <<<"$linha")" = "null"
+          autorizacao="$(jq -r .authorization <<<"$linha")"
+          test "${autorizacao#Bearer }" != "$autorizacao"
+          meio="$(cut -d. -f2 <<<"${autorizacao#Bearer }" | tr '_-' '/+')"
+          while [ $((${#meio} % 4)) -ne 0 ]; do meio="$meio="; done
+          test "$(base64 -d <<<"$meio" | jq -r .repository)" = "$GITHUB_REPOSITORY"

@@ -7,19 +7,19 @@ inputs:
     description: >-
       Base do .env, como https://env.acme.example (sem o caminho do aviso, que a action
       acrescenta). Precisa ser https. Se ficar vazia, vale a variável de ambiente ENV_API_URL
-      do job, que o workflow define (veja o README).
+      do job, que o workflow define (veja o README) e, se ela também faltar, o endereço oficial
+      do .env, que vem embutido na action. Só precisa informar para usar outro .env.
     required: false
   token:
     description: >-
       Token de ingestão do projeto. Guarde num segredo do repositório. Se ficar vazio, a action
-      prova quem é pela identidade do job (OIDC): o job precisa de `permissions: id-token: write`
-      e a entrada project é obrigatória.
+      prova quem é pela identidade do job (OIDC): o job precisa de `permissions: id-token: write`.
     required: false
   project:
     description: >-
-      Identificador do projeto, mostrado no painel Aviso do pipeline do .env. Obrigatório sem
-      token: a identidade do job diz de qual repositório vem o aviso, e esta entrada diz a qual
-      projeto ele se destina. Ignorado quando há token.
+      Identificador do projeto, mostrado no painel Aviso do pipeline do .env. Sem token, informe
+      no primeiro aviso de cada repositório, que é o que o confirma no .env; depois dele pode ser
+      omitido, desde que o repositório esteja em um único projeto. Ignorado quando há token.
     required: false
   environment:
     description: Nome do ambiente como o seu pipeline o chama (por exemplo, producao).
