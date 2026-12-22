@@ -83,6 +83,34 @@ rodar() {
   SAIDA_ERRO="$(cat "$TMPD/stderr")"
 }
 
+# O endereço oficial do .env, embutido no notify.sh como último recurso. Se mudar, mude aqui também.
+ENDERECO_EMBUTIDO="https://api.dotenv.tech"
+
+# Um `curl` falso, só para os testes do endereço embutido (que é de verdade e não pode ser chamado):
+# registra o endereço (o último argumento) e todos os argumentos, lê o stdin como o curl lê a
+# configuração `-K -` e responde 202. Entra no PATH só nas chamadas de `rodar_sem_rede`.
+mkdir -p "$TMPD/bin"
+cat >"$TMPD/bin/curl" <<'FALSO'
+#!/usr/bin/env bash
+cat >/dev/null
+for ultimo; do :; done
+printf '%s\n' "$ultimo" >>"$CURL_FALSO_ENDERECOS"
+printf '%s\n' "$*" >>"$CURL_FALSO_ARGUMENTOS"
+printf '202'
+FALSO
+chmod +x "$TMPD/bin/curl"
+
+# Como `rodar`, mas com o `curl` falso: nenhuma requisição sai da máquina.
+rodar_sem_rede() {
+  : >"$TMPD/curl-falso.txt"
+  : >"$TMPD/curl-falso-args.txt"
+  rodar PATH="$TMPD/bin:$PATH" CURL_FALSO_ENDERECOS="$TMPD/curl-falso.txt" \
+    CURL_FALSO_ARGUMENTOS="$TMPD/curl-falso-args.txt" "$@"
+}
+
+# O endereço que o `curl` falso recebeu na última chamada.
+chamado() { tail -n1 "$TMPD/curl-falso.txt"; }
+
 requisicoes() { wc -l <"$SAIDA" | tr -d ' '; }
 
 # Quantas requisições de um método (GET = pedido do JWT, POST = aviso) o servidor recebeu.
@@ -154,14 +182,33 @@ URL="http://localhost:$PORTA" rodar
 assert_eq "localhost é aceito" "0" "$CODIGO"
 unset URL
 
-echo "base_do_servidor_vem_da_entrada_ou_da_variavel"
-# Entrada e variável vazias: erro que explica as duas saídas, sem rede.
-subir_servidor 200
-URL="" rodar
-assert_eq "nenhuma das duas: sai com 1" "1" "$CODIGO"
-assert_contains "nenhuma das duas: cita a variável" "$SAIDA_ERRO" "ENV_API_URL"
-assert_contains "nenhuma das duas: cita a entrada" "$SAIDA_ERRO" "url"
-assert_eq "nenhuma das duas: nada enviado" "0" "$(requisicoes)"
+echo "base_do_servidor_vem_da_entrada_da_variavel_ou_do_endereco_embutido"
+# Entrada e variável vazias: vale o endereço embutido na action. O `curl` falso só registra o
+# endereço chamado, então nada sai da máquina e o endereço real é conferido.
+URL="" rodar_sem_rede
+assert_eq "nenhuma das duas: sai com 0" "0" "$CODIGO"
+assert_eq "nenhuma das duas: chama o endereço embutido" "$ENDERECO_EMBUTIDO/ingest/deploys" "$(chamado)"
+assert_contains "nenhuma das duas: avisa no log qual endereço usa" "$SAIDA_PADRAO" "::notice::"
+assert_contains "nenhuma das duas: o aviso cita o endereço" "$SAIDA_PADRAO" "$ENDERECO_EMBUTIDO"
+assert_not_contains "nenhuma das duas: sem token no log" "$SAIDA_ERRO$SAIDA_PADRAO" "$TOKEN"
+# Com a entrada ou a variável, não há o que avisar.
+URL="https://entrada.acme.example" rodar_sem_rede
+assert_not_contains "com url: sem aviso do endereço embutido" "$SAIDA_PADRAO" "::notice::"
+URL="" rodar_sem_rede "ENV_API_URL=https://variavel.acme.example"
+assert_not_contains "com ENV_API_URL: sem aviso do endereço embutido" "$SAIDA_PADRAO" "::notice::"
+URL="" rodar_sem_rede
+# Só espaços (ou quebra de linha) vale como vazio, tanto na entrada quanto na variável.
+URL="   " rodar_sem_rede "ENV_API_URL=  "
+assert_eq "só espaços: sai com 0" "0" "$CODIGO"
+assert_eq "só espaços: chama o endereço embutido" "$ENDERECO_EMBUTIDO/ingest/deploys" "$(chamado)"
+# A variável do job vence o endereço embutido; a entrada vence os dois.
+URL="" rodar_sem_rede "ENV_API_URL=https://variavel.acme.example"
+assert_eq "variável vence o embutido" "https://variavel.acme.example/ingest/deploys" "$(chamado)"
+URL="https://entrada.acme.example" rodar_sem_rede "ENV_API_URL=https://variavel.acme.example"
+assert_eq "entrada vence a variável e o embutido" "https://entrada.acme.example/ingest/deploys" "$(chamado)"
+# Com o endereço embutido, a base também passa pelas validações de host (https, sem `@`).
+URL="" rodar_sem_rede
+assert_not_contains "embutido: o token não vai à linha de comando" "$(cat "$TMPD/curl-falso-args.txt")" "$TOKEN"
 # Só a variável do job: funciona.
 subir_servidor 200
 URL="" rodar "ENV_API_URL=http://127.0.0.1:$PORTA"
@@ -172,11 +219,7 @@ subir_servidor 200
 rodar "ENV_API_URL=http://127.0.0.1:1"
 assert_eq "entrada vence a variável: sai com 0" "0" "$CODIGO"
 assert_eq "entrada vence a variável: uma requisição" "1" "$(requisicoes)"
-# Só espaços (ou quebra de linha) vale como vazio, tanto na entrada quanto na variável.
 subir_servidor 200
-URL="   " rodar "ENV_API_URL=  "
-assert_eq "só espaços: sai com 1" "1" "$CODIGO"
-assert_eq "só espaços: nada enviado" "0" "$(requisicoes)"
 URL="  " rodar "ENV_API_URL=http://127.0.0.1:$PORTA"
 assert_eq "entrada só com espaços cai na variável: sai com 0" "0" "$CODIGO"
 URL=" http://127.0.0.1:$PORTA " rodar
@@ -339,10 +382,10 @@ for faltando in ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN; do
 done
 assert_eq "sem permissão: nada pedido nem enviado" "0" "$(requisicoes)"
 
-echo "oidc_exige_o_projeto"
+echo "oidc_project_e_opcional_mas_se_vier_tem_de_ser_um_uuid"
 subir_servidor 202
 # shellcheck disable=SC2016  # `$(...)` e crase ficam literais, de propósito
-for ruim in "" "abc" "3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6" "3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6fa" \
+for ruim in "abc" "3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6" "3f2b8c1e-5d4a-4e7b-9c6d-1a2b3c4d5e6fa" \
   "3f2b8c1e5d4a4e7b9c6d1a2b3c4d5e6f" '"; touch '"$TMPD"'/pwned' '$(touch '"$TMPD"'/pwned)' 'x`touch '"$TMPD"'/pwned`'; do
   rodar_oidc "ENV_PROJECT=$ruim" ENV_FAIL_ON_ERROR=false
   assert_eq "project '$ruim': sai com 1" "1" "$CODIGO"
@@ -354,6 +397,25 @@ assert_eq "project ruim: nada foi executado" "nao" "$([[ -e "$TMPD/pwned" ]] && 
 subir_servidor 202
 rodar_oidc "ENV_PROJECT=3F2B8C1E-5D4A-4E7B-9C6D-1A2B3C4D5E6F"
 assert_eq "project em maiúsculas: sai com 0" "0" "$CODIGO"
+# Sem o project (o caso comum depois do primeiro aviso): o aviso vai, sem o cabeçalho.
+subir_servidor 202
+rodar_oidc ENV_PROJECT=
+assert_eq "sem project: sai com 0" "0" "$CODIGO"
+assert_eq "sem project: um pedido do JWT" "1" "$(contar GET)"
+assert_eq "sem project: um aviso" "1" "$(contar POST)"
+aviso="$(grep '"method":"POST"' "$SAIDA" | head -n1)"
+assert_eq "sem project: sem cabeçalho de projeto" "null" "$(jqt -r .projectId <<<"$aviso")"
+assert_eq "sem project: o aviso vai com o JWT" "Bearer $JWT_FALSO" "$(jqt -r .authorization <<<"$aviso")"
+# Um 401 sem project explica o caminho (o repositório pode ainda não estar confirmado); com project,
+# a mensagem não sugere o que a pessoa já fez.
+subir_servidor 401
+rodar_oidc ENV_PROJECT=
+assert_eq "sem project, 401: sai com 1" "1" "$CODIGO"
+assert_contains "sem project, 401: sugere informar o project" "$SAIDA_ERRO" "informe project"
+subir_servidor 401
+rodar_oidc
+assert_eq "com project, 401: sai com 1" "1" "$CODIGO"
+assert_not_contains "com project, 401: não sugere o project" "$SAIDA_ERRO" "informe project"
 
 echo "oidc_caminho_feliz"
 subir_servidor 202
