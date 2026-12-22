@@ -8,10 +8,12 @@
 #
 #   ENV_ENVIRONMENT, ENV_SERVICE                        obrigatórias
 #   ENV_TOKEN                                           token do projeto; vazio = modo sem segredo
-#   ENV_PROJECT                                         identificador do projeto (UUID); obrigatório
-#                                                       sem token, ignorado com token
+#   ENV_PROJECT                                         identificador do projeto (UUID); opcional sem
+#                                                       token (o .env só o dispensa para um repositório
+#                                                       já confirmado), ignorado com token
 #   ENV_URL                                             base do .env (https://env.acme.example)
 #   ENV_API_URL                                         a mesma base, lida só se ENV_URL vier vazia
+#                                                       (se as duas vierem vazias, vale PADRAO_URL)
 #   ENV_BRANCH, ENV_COMMIT                              opcionais (commit vazio não é enviado)
 #   ENV_FAIL_ON_ERROR                                   só "false" (qualquer caixa) tolera falha
 #
@@ -29,6 +31,11 @@ set -euo pipefail
 # Localidade fixa: as classes e faixas das validações abaixo ([A-Za-z0-9], [:space:]) valem só
 # para ASCII, igual em qualquer runner.
 export LC_ALL=C
+
+# O endereço oficial do .env, usado só como último recurso: quando a entrada `url` e a variável
+# ENV_API_URL vêm vazias. Quem usa outro .env (ou testa localmente) informa `url`. Sem barra no fim.
+# Se este endereço mudar, é preciso publicar uma nova versão da action.
+PADRAO_URL="https://api.dotenv.tech"
 
 erro() {
   echo "::error::$1" >&2
@@ -75,9 +82,10 @@ else
   if [[ "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" =~ $perigosos ]]; then
     erro "O token de pedido da identidade do job tem caracteres inválidos (aspas, barra invertida ou caractere de controle)."
   fi
-  # O identificador vira cabeçalho: só o formato de um UUID passa, nada mais.
-  if [[ ! "${ENV_PROJECT:-}" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
-    erro "Sem token, informe a entrada project com o identificador do projeto (um UUID, mostrado no painel Aviso do pipeline do .env). Se você esperava usar um token, ele veio vazio: o segredo existe e está disponível neste evento?"
+  # O projeto é opcional: o .env o dispensa quando o repositório já foi confirmado por um primeiro
+  # aviso. Se vier, ele vira cabeçalho: só o formato de um UUID passa, nada mais.
+  if [[ -n "${ENV_PROJECT:-}" && ! "$ENV_PROJECT" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
+    erro "A entrada project não é um identificador de projeto (um UUID, mostrado no painel Aviso do pipeline do .env)."
   fi
 fi
 
@@ -89,14 +97,17 @@ apara() {
   printf '%s' "$texto"
 }
 
-# A base do .env vem da entrada `url` ou, se ela estiver vazia, da variável ENV_API_URL do job.
-# O caminho do aviso (/ingest/deploys) é detalhe desta action: quem usa informa só a base.
+# A base do .env vem da entrada `url` ou, se ela estiver vazia, da variável ENV_API_URL do job e,
+# se as duas estiverem vazias, do endereço oficial embutido (PADRAO_URL). O caminho do aviso
+# (/ingest/deploys) é detalhe desta action: quem usa informa só a base.
 base="$(apara "${ENV_URL:-}")"
 if [[ -z "$base" ]]; then
   base="$(apara "${ENV_API_URL:-}")"
 fi
 if [[ -z "$base" ]]; then
-  erro "Informe a entrada url, ou defina a variável ENV_API_URL, com o endereço do .env (por exemplo, https://env.acme.example)."
+  base="$PADRAO_URL"
+  # Fica no log para quem tem outro .env e esqueceu o `url` perceber antes de a credencial sair.
+  echo "::notice::Sem url nem ENV_API_URL: usando o endereço oficial do .env ($PADRAO_URL). Para outro .env, informe a entrada url."
 fi
 
 # Barras no fim não contam: https://env.acme.example/ é a mesma base.
@@ -202,7 +213,7 @@ fi
 # processo aparecem em `ps`. O status HTTP sai no stdout (`--write-out`); as mensagens do curl
 # vão para um arquivo e nunca ao log, para o aviso dizer só o que importa.
 cabecalho_projeto=()
-if [[ "$modo" == "oidc" ]]; then
+if [[ "$modo" == "oidc" && -n "${ENV_PROJECT:-}" ]]; then
   cabecalho_projeto=(-H "X-Project-Id: $ENV_PROJECT")
 fi
 
@@ -232,7 +243,12 @@ done
 
 if [[ "$codigo_curl" -ne 0 ]]; then
   if [[ "$status" =~ ^[1-5][0-9][0-9]$ ]]; then
-    falha "O .env recusou o aviso (HTTP $status). Confira a url, o token ou o projeto e os nomes enviados."
+    dica=""
+    if [[ "$status" == "401" && "$modo" == "oidc" && -z "${ENV_PROJECT:-}" ]]; then
+      # Sem o project, o .env só reconhece um repositório já confirmado, em um único projeto.
+      dica=" Uma das causas: sem a entrada project, o aviso só vale para um repositório já confirmado em um único projeto; no primeiro aviso, ou se o repositório está em mais de um projeto, informe project (o identificador mostrado no painel)."
+    fi
+    falha "O .env recusou o aviso (HTTP $status). Confira a url, o token ou o projeto e os nomes enviados.$dica"
   fi
   falha "Não foi possível falar com o .env (curl código $codigo_curl). Confira a url e a rede."
 fi
