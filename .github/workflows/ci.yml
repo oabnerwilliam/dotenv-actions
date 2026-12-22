@@ -159,4 +159,7 @@ jobs:
           test "${autorizacao#Bearer }" != "$autorizacao"
           meio="$(cut -d. -f2 <<<"${autorizacao#Bearer }" | tr '_-' '/+')"
           while [ $((${#meio} % 4)) -ne 0 ]; do meio="$meio="; done
-          test "$(base64 -d <<<"$meio" | jq -r .repository)" = "$GITHUB_REPOSITORY"
+          claims="$(base64 -d <<<"$meio")"
+          # A base de ENV_API_URL vale como audiência, como a entrada url vale no passo anterior.
+          test "$(jq -r .aud <<<"$claims")" = "http://127.0.0.1:$PORTA"
+          test "$(jq -r .repository <<<"$claims")" = "$GITHUB_REPOSITORY"

@@ -87,16 +87,28 @@ rodar() {
 ENDERECO_EMBUTIDO="https://api.dotenv.tech"
 
 # Um `curl` falso, só para os testes do endereço embutido (que é de verdade e não pode ser chamado):
-# registra o endereço (o último argumento) e todos os argumentos, lê o stdin como o curl lê a
-# configuração `-K -` e responde 202. Entra no PATH só nas chamadas de `rodar_sem_rede`.
+# registra o endereço (o último argumento), todos os argumentos e o stdin (a configuração `-K -`,
+# por onde a credencial deve chegar). Ao pedido do JWT (endereço com `audience=`) responde 200 com
+# um JWT de teste no arquivo de `--output`; a qualquer outro, 202. Entra no PATH só nas chamadas
+# de `rodar_sem_rede`.
 mkdir -p "$TMPD/bin"
 cat >"$TMPD/bin/curl" <<'FALSO'
 #!/usr/bin/env bash
-cat >/dev/null
-for ultimo; do :; done
+cat >>"$CURL_FALSO_STDIN"
+saida=""
+anterior=""
+for ultimo; do
+  [[ "$anterior" == "--output" ]] && saida="$ultimo"
+  anterior="$ultimo"
+done
 printf '%s\n' "$ultimo" >>"$CURL_FALSO_ENDERECOS"
 printf '%s\n' "$*" >>"$CURL_FALSO_ARGUMENTOS"
-printf '202'
+if [[ "$ultimo" == *audience=* ]]; then
+  printf '{"value":"%s"}' "$CURL_FALSO_JWT" >"$saida"
+  printf '200'
+else
+  printf '202'
+fi
 FALSO
 chmod +x "$TMPD/bin/curl"
 
@@ -104,8 +116,10 @@ chmod +x "$TMPD/bin/curl"
 rodar_sem_rede() {
   : >"$TMPD/curl-falso.txt"
   : >"$TMPD/curl-falso-args.txt"
+  : >"$TMPD/curl-falso-stdin.txt"
   rodar PATH="$TMPD/bin:$PATH" CURL_FALSO_ENDERECOS="$TMPD/curl-falso.txt" \
-    CURL_FALSO_ARGUMENTOS="$TMPD/curl-falso-args.txt" "$@"
+    CURL_FALSO_ARGUMENTOS="$TMPD/curl-falso-args.txt" CURL_FALSO_STDIN="$TMPD/curl-falso-stdin.txt" \
+    CURL_FALSO_JWT="$JWT_FALSO" "$@"
 }
 
 # O endereço que o `curl` falso recebeu na última chamada.
@@ -206,9 +220,19 @@ URL="" rodar_sem_rede "ENV_API_URL=https://variavel.acme.example"
 assert_eq "variável vence o embutido" "https://variavel.acme.example/ingest/deploys" "$(chamado)"
 URL="https://entrada.acme.example" rodar_sem_rede "ENV_API_URL=https://variavel.acme.example"
 assert_eq "entrada vence a variável e o embutido" "https://entrada.acme.example/ingest/deploys" "$(chamado)"
-# Com o endereço embutido, a base também passa pelas validações de host (https, sem `@`).
+# A credencial chega ao curl pela configuração do stdin (`-K -`), nunca pelos argumentos.
 URL="" rodar_sem_rede
+assert_contains "embutido: o token chega pelo stdin" "$(cat "$TMPD/curl-falso-stdin.txt")" "Authorization: Bearer $TOKEN"
 assert_not_contains "embutido: o token não vai à linha de comando" "$(cat "$TMPD/curl-falso-args.txt")" "$TOKEN"
+# O modo sem segredo com o endereço embutido: o JWT é pedido com a audiência igual a ele (é o que a
+# API compara) e o aviso vai ao endereço embutido, sem cabeçalho de projeto.
+URL="" rodar_sem_rede ENV_TOKEN= ENV_PROJECT= ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:1/_oidc?api-version=2.0" \
+  ACTIONS_ID_TOKEN_REQUEST_TOKEN="$PEDIDO"
+assert_eq "oidc com o embutido: sai com 0" "0" "$CODIGO"
+assert_contains "oidc com o embutido: audiência igual ao endereço embutido" "$(head -n1 "$TMPD/curl-falso.txt")" "audience=https%3A%2F%2Fapi.dotenv.tech"
+assert_eq "oidc com o embutido: o aviso vai ao endereço embutido" "$ENDERECO_EMBUTIDO/ingest/deploys" "$(chamado)"
+assert_contains "oidc com o embutido: o aviso vai com o JWT" "$(cat "$TMPD/curl-falso-stdin.txt")" "Authorization: Bearer $JWT_FALSO"
+assert_not_contains "oidc com o embutido: sem project, sem cabeçalho de projeto" "$(cat "$TMPD/curl-falso-args.txt")" "X-Project-Id"
 # Só a variável do job: funciona.
 subir_servidor 200
 URL="" rodar "ENV_API_URL=http://127.0.0.1:$PORTA"
@@ -412,10 +436,16 @@ subir_servidor 401
 rodar_oidc ENV_PROJECT=
 assert_eq "sem project, 401: sai com 1" "1" "$CODIGO"
 assert_contains "sem project, 401: sugere informar o project" "$SAIDA_ERRO" "informe project"
+assert_contains "sem project, 401: é uma das causas, não a única" "$SAIDA_ERRO" "Uma das causas"
 subir_servidor 401
 rodar_oidc
 assert_eq "com project, 401: sai com 1" "1" "$CODIGO"
 assert_not_contains "com project, 401: não sugere o project" "$SAIDA_ERRO" "informe project"
+# No modo token o project nunca entra: a dica não faz sentido.
+subir_servidor 401
+rodar
+assert_eq "token, 401: sai com 1" "1" "$CODIGO"
+assert_not_contains "token, 401: não sugere o project" "$SAIDA_ERRO" "informe project"
 
 echo "oidc_caminho_feliz"
 subir_servidor 202

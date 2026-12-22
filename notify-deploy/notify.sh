@@ -246,7 +246,7 @@ if [[ "$codigo_curl" -ne 0 ]]; then
     dica=""
     if [[ "$status" == "401" && "$modo" == "oidc" && -z "${ENV_PROJECT:-}" ]]; then
       # Sem o project, o .env só reconhece um repositório já confirmado, em um único projeto.
-      dica=" Sem a entrada project, o aviso só vale para um repositório já confirmado em um único projeto: no primeiro aviso, ou se o repositório está em mais de um projeto, informe project (o identificador mostrado no painel)."
+      dica=" Uma das causas: sem a entrada project, o aviso só vale para um repositório já confirmado em um único projeto; no primeiro aviso, ou se o repositório está em mais de um projeto, informe project (o identificador mostrado no painel)."
     fi
     falha "O .env recusou o aviso (HTTP $status). Confira a url, o token ou o projeto e os nomes enviados.$dica"
   fi

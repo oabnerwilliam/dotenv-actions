@@ -111,15 +111,15 @@ Com `fail-on-error: 'false'`, se o aviso não chegar o passo termina verde e dei
 | Entrada | Obrigatória | Padrão | O que é |
 |---|---|---|---|
 | `url` | não | `ENV_API_URL`, depois o endereço oficial | Base do .env, sem o caminho do aviso. Precisa ser `https://` |
-| `token` | não** | — | Token de ingestão do projeto. Vazio = identidade do job (OIDC) |
-| `project` | não** | — | Identificador do projeto (UUID do painel). Sem `token`, informe no primeiro aviso de cada repositório; depois pode sair. Ignorado com `token` |
+| `token` | não* | — | Token de ingestão do projeto. Vazio = identidade do job (OIDC) |
+| `project` | não* | — | Identificador do projeto (UUID do painel). Sem `token`, informe no primeiro aviso de cada repositório; depois pode sair. Ignorado com `token` |
 | `environment` | sim | — | Ambiente, como o seu pipeline o chama |
 | `service` | sim | — | Serviço, como cadastrado no .env (nome ou id do repositório) |
 | `branch` | não | branch ou tag do workflow | Branch publicada |
 | `commit` | não | commit do workflow | Commit publicado. Vazio é aceito |
 | `fail-on-error` | não | `'true'` | Só `'false'` (em qualquer caixa) tolera falha. Qualquer outro valor falha |
 
-\** Informe `token` **ou** use o modo sem segredo (sem `token`, com `permissions: id-token: write`; o `project` no primeiro aviso de cada repositório).
+\* Informe `token` **ou** use o modo sem segredo (sem `token`, com `permissions: id-token: write`; o `project` no primeiro aviso de cada repositório).
 
 ## O que ela faz e não faz
 
